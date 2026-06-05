@@ -1,0 +1,22 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
+
+# Node (in case any scripts add deps in future)
+node_modules/
+
+# Local
+*.local
+.env
+.env.*
+!.env.example
+
+# Test scratch
+/tmp/
+scratch/

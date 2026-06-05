@@ -2,53 +2,88 @@
 # Shipkit: Bootstrap a new project from the template.
 #
 # Usage:
-#   ~/Projects/shipkit/scripts/init-project.sh <project-name> [stack-preset]
+#   init-project.sh <project-name> [stack-preset]
 #
 # Stack presets: web-saas (default) | mobile | internal-tool | api-only
 #
-# What it does:
-#   1. Creates a new directory <project-name>
-#   2. Copies CLAUDE.md, docs/, prompts/, checklists/, memory/ from Shipkit
-#   3. Initializes git
-#   4. Creates initial vision.md stub
-#   5. Creates docs/STATE.md (Phase 00)
-#   6. Prints next steps
+# Environment:
+#   PROJECTS_DIR  Where to create the project (default: $HOME/Projects)
 #
-# It does NOT:
-#   - Install dependencies (that's Phase 03)
-#   - Set up the tech stack (that's Phase 02/03)
-#   - Make any other tech decisions (you do those)
+# What it does:
+#   1. Creates <PROJECTS_DIR>/<project-name>/
+#   2. Copies CLAUDE.md, docs/, prompts/, checklists/, memory/, templates/
+#      (CI workflows, env example, README template, GitHub templates)
+#   3. Initializes git + first commit
+#   4. Creates initial vision.md, STATE.md, README.md, .gitignore stubs
+#   5. Prints next steps
+#
+# What it does NOT do:
+#   - Install dependencies (Phase 03)
+#   - Set up the tech stack (Phase 03)
+#   - Make any tech decisions (Phase 02)
 
 set -euo pipefail
 
-# ----- Config -----
-SHIPKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROJECTS_DIR="${PROJECTS_DIR:-$HOME/Projects}"
+# ----- Constants -----
+readonly SHIPKIT_VERSION="1.1.0"
+readonly SHIPKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly PROJECTS_DIR="${PROJECTS_DIR:-$HOME/Projects}"
 
-# ----- Helpers -----
-die() { echo "ERROR: $*" >&2; exit 1; }
-log() { echo "[shipkit] $*"; }
-
-# ----- Args -----
-if [ $# -lt 1 ]; then
-  cat <<EOF
-Usage: $0 <project-name> [stack-preset]
-
-Stack presets:
-  web-saas       (default) — React + Tailwind + NestJS/Hono + Postgres
-  mobile         — React Native + Expo
-  internal-tool  — Lean admin/ops stack
-  api-only       — Backend-only / public API
-
-Example:
-  $0 my-cool-saas web-saas
-EOF
-  exit 1
+# Colors (skip if not a TTY)
+if [ -t 1 ]; then
+  readonly C_RESET="\033[0m"
+  readonly C_BOLD="\033[1m"
+  readonly C_BLUE="\033[34m"
+  readonly C_GREEN="\033[32m"
+  readonly C_YELLOW="\033[33m"
+  readonly C_RED="\033[31m"
+  readonly C_DIM="\033[2m"
+else
+  readonly C_RESET="" C_BOLD="" C_BLUE="" C_GREEN="" C_YELLOW="" C_RED="" C_DIM=""
 fi
 
-PROJECT_NAME="$1"
-STACK_PRESET="${2:-web-saas}"
-PROJECT_DIR="$PROJECTS_DIR/$PROJECT_NAME"
+# ----- Helpers -----
+log()  { printf "${C_BLUE}[shipkit]${C_RESET} %s\n" "$*"; }
+ok()   { printf "${C_GREEN}  ✓${C_RESET} %s\n" "$*"; }
+warn() { printf "${C_YELLOW}  ⚠${C_RESET} %s\n" "$*"; }
+die()  { printf "${C_RED}ERROR:${C_RESET} %s\n" "$*" >&2; exit 1; }
+
+# ----- Usage -----
+usage() {
+  cat <<EOF
+${C_BOLD}Shipkit v${SHIPKIT_VERSION}${C_RESET} — bootstrap a new project
+
+${C_BOLD}USAGE:${C_RESET}
+  $0 <project-name> [stack-preset]
+
+${C_BOLD}STACK PRESETS:${C_RESET}
+  web-saas       (default) React + TS + Tailwind + NestJS/Hono + Postgres
+  mobile         React Native + Expo (iOS + Android)
+  internal-tool  Lean admin / ops dashboard stack
+  api-only       Backend-only / public API
+
+${C_BOLD}ENVIRONMENT:${C_RESET}
+  PROJECTS_DIR   Where projects live (default: \$HOME/Projects)
+
+${C_BOLD}EXAMPLES:${C_RESET}
+  $0 my-cool-saas web-saas
+  $0 my-mobile-app mobile
+  PROJECTS_DIR=/work $0 client-project web-saas
+EOF
+  exit 1
+}
+
+# ----- Validate args -----
+[ $# -lt 1 ] && usage
+
+readonly PROJECT_NAME="$1"
+readonly STACK_PRESET="${2:-web-saas}"
+readonly PROJECT_DIR="$PROJECTS_DIR/$PROJECT_NAME"
+
+# Validate project name (lowercase, alphanumeric + hyphens)
+if ! [[ "$PROJECT_NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+  die "Project name must be lowercase letters, digits, and hyphens (start with a letter or digit). Got: $PROJECT_NAME"
+fi
 
 # Validate stack preset
 case "$STACK_PRESET" in
@@ -57,64 +92,90 @@ case "$STACK_PRESET" in
 esac
 
 # Validate Shipkit root
-[ -d "$SHIPKIT_ROOT/templates/claude-md" ] || die "Shipkit template not found at $SHIPKIT_ROOT"
+[ -d "$SHIPKIT_ROOT/templates/claude-md" ] || die "Shipkit not found at $SHIPKIT_ROOT (expected templates/claude-md/)"
 
 # Validate destination
-[ -d "$PROJECT_DIR" ] && die "Directory already exists: $PROJECT_DIR"
+[ -e "$PROJECT_DIR" ] && die "Path already exists: $PROJECT_DIR"
 
-# ----- Create project -----
-log "Creating project: $PROJECT_DIR"
-log "Stack preset: $STACK_PRESET"
+# Validate parent dir
+mkdir -p "$PROJECTS_DIR" 2>/dev/null || die "Cannot create projects dir: $PROJECTS_DIR"
+
+# ----- Bootstrap -----
+echo ""
+log "${C_BOLD}Bootstrapping ${PROJECT_NAME}${C_RESET} (preset: ${STACK_PRESET})"
+log "Destination: ${PROJECT_DIR}"
+echo ""
+
 mkdir -p "$PROJECT_DIR"
 cd "$PROJECT_DIR"
 
-# ----- Copy Shipkit artifacts -----
-log "Copying CLAUDE.md template..."
+# CLAUDE.md
+log "Copying CLAUDE.md template"
 cp "$SHIPKIT_ROOT/templates/claude-md/CLAUDE.md" ./CLAUDE.md
+ok "CLAUDE.md"
 
-log "Copying docs (phases, reference template, principles, orchestration)..."
+# Docs
+log "Copying docs/"
 mkdir -p docs/phases docs/reference docs/stacks docs/backlog
-cp "$SHIPKIT_ROOT/docs/START_HERE.md" docs/
-cp "$SHIPKIT_ROOT/docs/PLAYBOOK.md" docs/
-cp "$SHIPKIT_ROOT/docs/PRINCIPLES.md" docs/
-cp "$SHIPKIT_ROOT/docs/ORCHESTRATION.md" docs/
-cp -R "$SHIPKIT_ROOT/docs/phases/." docs/phases/
-cp "$SHIPKIT_ROOT/docs/reference/_TEMPLATE.md" docs/reference/
-cp "$SHIPKIT_ROOT/docs/reference/INDEX.md" docs/reference/
-cp "$SHIPKIT_ROOT/docs/stacks/$STACK_PRESET.md" docs/stacks/active-stack.md
+cp "$SHIPKIT_ROOT/docs/START_HERE.md"     docs/
+cp "$SHIPKIT_ROOT/docs/PLAYBOOK.md"       docs/
+cp "$SHIPKIT_ROOT/docs/PRINCIPLES.md"     docs/
+cp "$SHIPKIT_ROOT/docs/ORCHESTRATION.md"  docs/
+cp -R "$SHIPKIT_ROOT/docs/phases/."       docs/phases/
+cp -R "$SHIPKIT_ROOT/docs/reference/."    docs/reference/
 cp "$SHIPKIT_ROOT/docs/stacks/$STACK_PRESET.md" "docs/stacks/$STACK_PRESET.md"
+# Symlink active-stack.md → chosen preset for easy reference
+ln -sf "$STACK_PRESET.md" "docs/stacks/active-stack.md"
+ok "$(find docs -type f | wc -l | xargs) doc files"
 
-log "Copying prompts..."
+# Prompts
+log "Copying prompts/"
 cp -R "$SHIPKIT_ROOT/prompts" .
+ok "$(find prompts -type f | wc -l | xargs) prompt templates"
 
-log "Copying checklists..."
+# Checklists
+log "Copying checklists/"
 cp -R "$SHIPKIT_ROOT/checklists" .
+ok "$(find checklists -type f | wc -l | xargs) checklists"
 
-log "Setting up memory/ ..."
+# Memory
+log "Setting up memory/"
 mkdir -p memory
-cat > memory/lessons.md <<'EOF'
+cat > memory/lessons.md <<EOF
 # Project Lessons (per-project, append-only)
 
 Format per entry:
 
-```
+\`\`\`
 ## YYYY-MM-DD — Phase / Area — Short Title
 **Context:** ...
 **Lesson:** ...
 **Action taken:** ...
 **How to avoid in future:** ...
 **Where this lives now:** ...
-```
+\`\`\`
 
-Inherited Shipkit lessons: ~/Projects/shipkit/memory/lessons.md
+Inherited Shipkit lessons: see your Shipkit checkout's memory/lessons.md
 
 When project ends:
-- Snapshot project-specific lessons to ~/Projects/shipkit/memory/lessons-by-project/<project>.md
-- Promote universal lessons to ~/Projects/shipkit/memory/lessons.md
+- Snapshot project-specific lessons to <shipkit>/memory/lessons-by-project/$PROJECT_NAME.md
+- Promote universal lessons to <shipkit>/memory/lessons.md
 EOF
+ok "memory/lessons.md"
 
-# ----- Stub vision.md -----
-log "Creating vision.md stub (you fill this in during Phase 00)..."
+# Templates (CI, env, README, GitHub) — copy as-is, ready to drop in
+log "Copying templates/"
+mkdir -p .github/workflows .github/ISSUE_TEMPLATE
+cp "$SHIPKIT_ROOT/templates/ci/github-actions/ci.yml"     .github/workflows/ci.yml
+cp "$SHIPKIT_ROOT/templates/ci/github-actions/e2e.yml"    .github/workflows/e2e.yml
+cp "$SHIPKIT_ROOT/templates/ci/github-actions/deploy.yml" .github/workflows/deploy.yml
+cp "$SHIPKIT_ROOT/templates/github/pull_request_template.md" .github/pull_request_template.md
+cp -R "$SHIPKIT_ROOT/templates/github/ISSUE_TEMPLATE/." .github/ISSUE_TEMPLATE/
+cp "$SHIPKIT_ROOT/templates/env/.env.example" .env.example
+ok "CI workflows + .env.example + GitHub templates"
+
+# vision.md stub
+log "Creating vision.md stub"
 cat > vision.md <<EOF
 # $PROJECT_NAME — Vision
 
@@ -159,9 +220,10 @@ cat > vision.md <<EOF
 2.
 3.
 EOF
+ok "vision.md"
 
-# ----- STATE.md (Phase 00 starting state) -----
-log "Creating docs/STATE.md (Phase 00)..."
+# STATE.md (Phase 00)
+log "Creating docs/STATE.md (Phase 00)"
 cat > docs/STATE.md <<EOF
 # Project State
 
@@ -169,97 +231,128 @@ cat > docs/STATE.md <<EOF
 **Stack preset:** $STACK_PRESET
 **Started:** $(date +%Y-%m-%d)
 **Current phase:** 00 — Validation & Scoping
+**Bootstrapped from Shipkit:** v$SHIPKIT_VERSION
 
 ## Next Steps
 1. Fill in vision.md (yourself, no agents)
 2. Read docs/phases/00-validation.md
-3. When vision.md is locked, update this STATE.md and move to Phase 01
+3. When vision.md is locked, update STATE.md and move to Phase 01
 
 ## Phase History
-- $(date +%Y-%m-%d): Project bootstrapped from Shipkit (preset: $STACK_PRESET)
+- $(date +%Y-%m-%d): Project bootstrapped from Shipkit v$SHIPKIT_VERSION (preset: $STACK_PRESET)
 EOF
+ok "docs/STATE.md"
 
-# ----- README stub -----
-log "Creating README.md stub..."
+# README stub
+log "Creating README.md stub"
 cat > README.md <<EOF
 # $PROJECT_NAME
 
-> Currently in Phase 00. Read docs/STATE.md for current status.
-
-## What This Is
-<Fill in after Phase 01>
+> Phase 00 — Validation. See docs/STATE.md for current status.
 
 ## Stack
-<Fill in after Phase 02. Preset: $STACK_PRESET>
+$STACK_PRESET (see docs/stacks/active-stack.md, fill in docs/tech-stack.md during Phase 02)
 
 ## Run Locally
-<Fill in after Phase 03>
+_To be filled in during Phase 03 (Scaffold)._
 
 ## Live Demo
-<Fill in after Phase 09>
+_To be filled in during Phase 09 (Deploy)._
 
 ## Built With
-[Shipkit](~/Projects/shipkit) — CJ Jutba's reusable end-to-end product engineering playbook.
+[Shipkit](https://github.com/cjjutba/shipkit) v$SHIPKIT_VERSION — end-to-end product engineering playbook by [CJ Jutba](https://github.com/cjjutba).
 EOF
+ok "README.md"
 
-# ----- gitignore stub -----
-log "Creating .gitignore stub..."
+# .gitignore stub
+log "Creating .gitignore stub"
 cat > .gitignore <<'EOF'
-# To be expanded per stack in Phase 03
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Dependencies (Phase 03 fills the rest)
 node_modules/
+
+# Env (NEVER commit)
 .env
 .env.local
 .env.*.local
+
+# Build output
 dist/
 build/
-.DS_Store
-.vscode/
-.idea/
-*.log
-coverage/
-.turbo/
 .next/
+.turbo/
 .cache/
 .vercel/
 .expo/
-EOF
 
-# ----- Init git -----
-log "Initializing git..."
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Coverage
+coverage/
+
+# IDE / OS
+*.suo
+*.user
+EOF
+ok ".gitignore"
+
+# Initial git commit
+log "Initializing git"
 git init -q
-git add CLAUDE.md docs/ prompts/ checklists/ memory/ vision.md README.md .gitignore
-git commit -q -m "chore: bootstrap from Shipkit (preset: $STACK_PRESET)
+git add CLAUDE.md docs/ prompts/ checklists/ memory/ .github/ .env.example vision.md README.md .gitignore
+git -c user.email="bootstrap@shipkit.local" -c user.name="Shipkit Bootstrap" commit -q -m "chore: bootstrap from Shipkit v$SHIPKIT_VERSION (preset: $STACK_PRESET)
 
-Phase 00 — Validation starting. See docs/STATE.md."
+Phase 00 — Validation starting. See docs/STATE.md.
 
-# ----- Final output -----
-cat <<EOF
+This commit contains:
+- CLAUDE.md (agent constitution)
+- docs/ (playbook, principles, orchestration, phases, reference patterns, $STACK_PRESET stack preset)
+- prompts/ (agent prompt library)
+- checklists/ (DoD, PR, production, portfolio)
+- memory/ (lessons starter)
+- .github/ (CI workflows, PR + issue templates)
+- .env.example
+- vision.md (Phase 00 task)"
+ok "git initialized + first commit"
 
-==========================================
-  Project bootstrapped: $PROJECT_NAME
-==========================================
-
-Location: $PROJECT_DIR
-Stack preset: $STACK_PRESET
-Phase: 00 — Validation
-
-NEXT STEPS:
-
-  1. cd $PROJECT_DIR
-
-  2. Open the project in Claude Code
-
-  3. Fill in vision.md YOURSELF (no agents). See docs/phases/00-validation.md.
-
-  4. When vision.md is locked:
-       - Update docs/STATE.md → Phase 01
-       - Open docs/phases/01-specification.md
-       - Agents now enter the picture
-
-The Shipkit playbook is at docs/PLAYBOOK.md.
-The principles you'll be held to are at docs/PRINCIPLES.md.
-The entry point for Claude Code is docs/START_HERE.md.
-
-Stay disciplined. Skip no phases. Capture every lesson.
-
-EOF
+# ----- Done -----
+echo ""
+printf "${C_GREEN}${C_BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${C_RESET}\n"
+printf "${C_GREEN}${C_BOLD}  ✓ ${PROJECT_NAME} bootstrapped${C_RESET}\n"
+printf "${C_GREEN}${C_BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${C_RESET}\n"
+echo ""
+printf "  Location:    ${C_BOLD}%s${C_RESET}\n" "$PROJECT_DIR"
+printf "  Stack:       %s\n" "$STACK_PRESET"
+printf "  Phase:       00 — Validation\n"
+printf "  Shipkit:     v%s\n" "$SHIPKIT_VERSION"
+echo ""
+printf "${C_BOLD}NEXT STEPS:${C_RESET}\n"
+echo ""
+printf "  ${C_DIM}1.${C_RESET} cd %s\n" "$PROJECT_DIR"
+echo ""
+printf "  ${C_DIM}2.${C_RESET} Open in Claude Code (or your AI coding tool)\n"
+echo ""
+printf "  ${C_DIM}3.${C_RESET} Fill in ${C_BOLD}vision.md${C_RESET} YOURSELF (no agents).\n"
+printf "     See ${C_BOLD}docs/phases/00-validation.md${C_RESET} for instructions.\n"
+echo ""
+printf "  ${C_DIM}4.${C_RESET} When vision.md is locked:\n"
+printf "     - Update ${C_BOLD}docs/STATE.md${C_RESET} → Phase 01\n"
+printf "     - Open ${C_BOLD}docs/phases/01-specification.md${C_RESET}\n"
+printf "     - Agents now enter the picture\n"
+echo ""
+printf "${C_DIM}Read first: docs/PLAYBOOK.md (the system) + docs/PRINCIPLES.md (the rules)${C_RESET}\n"
+printf "${C_DIM}For Claude Code session start: docs/START_HERE.md${C_RESET}\n"
+echo ""
+printf "${C_BOLD}${C_BLUE}Stay disciplined. Skip no phases. Capture every lesson.${C_RESET}\n"
+echo ""
